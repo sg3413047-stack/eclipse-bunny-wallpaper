@@ -5009,6 +5009,7 @@
   function gestureBusy() { return !!pan || !!pinch || pointers.size > 0 || momentumActive(); }
 
   window.addEventListener("pointerdown", function (e) {
+    if (refitting) return;   // 重烘测量期间不接手势，避免输入被恢复逻辑吞掉
     if (isUiTarget(e.target)) return;
     var kind = hotzoneKind(e.target);
     // 长按/拖拽/晃动/卡牌热区归游戏玩法所有，不介入；
@@ -5074,6 +5075,11 @@
                   started: true, lastX: rem[1].x, lastY: rem[1].y, lastT: performance.now(),
                   vX: 0, vY: 0, movedAt: performance.now() };
         }
+      } else {
+        // 三指以上抬起一根：用剩余两指重建捏合基准，避免下一帧距离突变导致画面跳 zoom
+        var rp = Array.from(pointers.values());
+        pinch = { dist: Math.hypot(rp[0].x - rp[1].x, rp[0].y - rp[1].y),
+                  midX: (rp[0].x + rp[1].x) / 2, midY: (rp[0].y + rp[1].y) / 2 };
       }
       save(); return;
     }
@@ -5096,6 +5102,7 @@
 
   /* ---------- 滚轮缩放（以光标为锚） ---------- */
   window.addEventListener("wheel", function (e) {
+    if (refitting) return;
     if (isUiTarget(e.target)) return;
     e.preventDefault();
     stopMomentum();
@@ -5235,19 +5242,42 @@
   requestAnimationFrame(frameLoop);
 
   /* ---------- 尺寸变化/全屏后重烘取景基准（手势/惯性期间跳过） ---------- */
-  var refitTimer = null;
+  var refitTimer = null, refitting = false;
   function scheduleRefit() { clearTimeout(refitTimer); refitTimer = setTimeout(doRefit, 300); }
   function doRefit() {
+    if (refitting) return;
     if (gestureBusy()) { scheduleRefit(); return; }
     var p = window.__dgPlayer;
-    if (!p || !p.canvas || !window.__bd2FitFrame) return;
+    if (!p || !p.canvas || !window.__bd2FitFrame || !window.__bd2VP) return;
+    refitting = true;
+    // 关键修复：用「中性视图」(无缩放无平移) 渲染后再测量。
+    // 旧实现临时设 V=DEF 去测量，会把 DEF 的 1.58x 烘进新基准，恢复后又被乘一次，
+    // 每进出一次沉浸画面就复合放大 → “退出沉浸后越来越大、卡死”。
     var saved = { x: V.x, y: V.y, s: V.s };
-    V.x = DEF.x; V.y = DEF.y; V.s = DEF.s;
-    setTimeout(function () {
-      try { window.__bd2FitFrame(p); } catch (e) { }
-      V.x = saved.x; V.y = saved.y; V.s = saved.s;
-      clampView(); save(); syncSlider();
-    }, 120);
+    var oldVP = window.__bd2VP;
+    var w0 = p.canvas.width, h0 = p.canvas.height;
+    var st = document.getElementById("stage");
+    var oldOpacity = st ? st.style.opacity : "";
+    if (st) st.style.opacity = "0";   // 测量期间藏住画面，避免闪跳
+    V.x = 0; V.y = 0; V.s = 1;
+    var t0 = Date.now();
+    var measure = function () {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          var ok = false;
+          try { ok = window.__bd2FitFrame(p); } catch (e) { }
+          if (!ok && Date.now() - t0 < 1500) { setTimeout(measure, 120); return; }
+          // 画布尺寸没变（如手机地址栏伸缩触发的假 resize）→ 保留旧基准，
+          // 避免每次重烘的测量误差长期累积成取景漂移
+          if (p.canvas.width === w0 && p.canvas.height === h0) window.__bd2VP = oldVP;
+          V.x = saved.x; V.y = saved.y; V.s = saved.s;
+          if (st) st.style.opacity = oldOpacity || "1";
+          refitting = false;
+          clampView(); save(); syncSlider();
+        });
+      });
+    };
+    measure();
   }
   window.addEventListener("resize", scheduleRefit);
   document.addEventListener("fullscreenchange", scheduleRefit);
@@ -5287,6 +5317,13 @@
     errors: function () { return window.__wpErrors || []; }
   };
 
+  // 一次性迁移：旧版“进出沉浸复合放大”bug 可能污染了已保存的视图，清一次回默认取景
+  try {
+    if (!localStorage.getItem("bd2_viewfix_v2")) {
+      localStorage.removeItem(KEY);
+      localStorage.setItem("bd2_viewfix_v2", "1");
+    }
+  } catch (e) { }
   load();
   clampView();
   function boot() { buildViewRows(); buildImmersiveBtn(); syncSlider(); }
