@@ -34,7 +34,7 @@
 })();
 </script>
 
-<script>window.__bd2DatingFallback="illust_dating11";try{history.replaceState(null,"",location.pathname+"?dating=11&asset_base="+encodeURIComponent("./"));}catch(e){}</script>
+<script>window.__bd2DatingFallback="illust_dating11";try{var _p=new URLSearchParams(location.search);var _ab=_p.get("asset_base");history.replaceState(null,"",location.pathname+"?dating=11"+(_ab?"&asset_base="+encodeURIComponent(_ab):""));}catch(e){}</script>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -430,7 +430,14 @@
       .map(v => v.trim())
       .filter(Boolean)
       .map(normalizeAssetBase);
-    const ASSET_BASES = customAssetBases?.length ? customAssetBases : ["./"];
+    // 大素材（spine 27MB）：网页端默认走 CDN 镜像加速、github.io 兜底；
+    // 本地 file:// 端走本地文件（离线可用）。预检 HEAD 秒回，任一源失败自动切下一源。
+    const DEFAULT_ASSET_BASES = location.protocol === "file:" ? ["./"] : [
+      "https://gcore.jsdelivr.net/gh/sg3413047-stack/eclipse-bunny-wallpaper@main/",
+      "https://fastly.jsdelivr.net/gh/sg3413047-stack/eclipse-bunny-wallpaper@main/",
+      "./"
+    ];
+    const ASSET_BASES = customAssetBases?.length ? customAssetBases : DEFAULT_ASSET_BASES;
     let assetBaseIndex = 0;
     let assetRetryTimer = null;
     let datingLoadGeneration = 0;
